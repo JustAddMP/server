@@ -33,6 +33,17 @@ export function createRoom(game, adapter) {
   const worker = spawn(fileURLToPath(new URL('../out/world.exe', import.meta.url)), ['40'],
     { windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] })
   const lines = createInterface({ input: worker.stdout })[Symbol.asyncIterator]()
+  let closing = false
+  worker.on('error', () => {
+    throw new Error('Cannot start out/world.exe. Build the worker with build.cmd first.')
+  })
+  worker.on('exit', () => {
+    if (!closing) throw new Error('Authority worker stopped unexpectedly')
+  })
+  worker.stdin.write('snapshot\n')
+  const ready = lines.next().then(({ done, value }) => {
+    check(!done && JSON.parse(value).ok)
+  })
   let revision = 0
   let players = []
   const snapshot = () => ({ v: 1, snapshot: true, game, revision, players })
@@ -40,6 +51,7 @@ export function createRoom(game, adapter) {
 
   // The caller serializes requests, including plugin responses and socket teardown.
   async function apply(r) {
+    await ready
     check(r?.v === 1 && (r.game === undefined || r.game === game))
     if (r.command === 'snapshot') return snapshot()
     const id = int(r.id, 3)
@@ -69,5 +81,8 @@ export function createRoom(game, adapter) {
       before.health && !after.health ? 'playerDeath' : 'playerUpdate'
     return { v: 1, event, game, player: after ?? before }
   }
-  return { apply, snapshot, find, close: () => worker.stdin.end() }
+  return { ready, apply, snapshot, find, close() {
+    closing = true
+    worker.stdin.end()
+  } }
 }

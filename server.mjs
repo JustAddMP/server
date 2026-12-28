@@ -14,6 +14,8 @@ const host = plugin && await (await import(sdk ? pathToFileURL(sdk) : '@justaddm
   .createHost((await import(pathToFileURL(plugin))).default, game)
 const room = createRoom(game, game === 'mafia-de' ? (await import('./games/mafia-de.mjs')).extend : null)
 
+await room.ready
+
 async function* frames(stream) {
   let tail = ''
   stream.setEncoding('utf8')
