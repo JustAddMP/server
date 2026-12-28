@@ -8,9 +8,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          path: server
           submodules: true
+      - uses: actions/checkout@v4
+        with:
+          repository: JustAddMP/sdk
+          ref: 64262b59f1699d68e05bcb586f9e1c22641ae6a3
+          path: sdk
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: .\build.cmd
+        working-directory: server
       - run: node --test
+        working-directory: server
+      - run: npm run integration
+        working-directory: sdk
