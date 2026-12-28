@@ -1,0 +1,131 @@
+import { createServer } from 'node:net'
+import { parseArgs } from 'node:util'
+import { pathToFileURL } from 'node:url'
+import { once } from 'node:events'
+import { createRoom, check } from './src/room.mjs'
+
+const { values: { game, stdio, port, plugin, sdk } } = parseArgs({ options: {
+  game: { type: 'string' }, stdio: { type: 'boolean' }, port: { type: 'string' },
+  plugin: { type: 'string' }, sdk: { type: 'string' }
+} })
+check(typeof game === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(game))
+check(stdio ? port === undefined && !plugin : /^\d{1,5}$/.test(port) && Number(port) <= 65535)
+const host = plugin && await (await import(sdk ? pathToFileURL(sdk) : '@justaddmp/sdk'))
+  .createHost((await import(pathToFileURL(plugin))).default, game)
+const room = createRoom(game, game === 'mafia-de' ? (await import('./games/mafia-de.mjs')).extend : null)
+
+async function* frames(stream) {
+  let tail = ''
+  stream.setEncoding('utf8')
+  for await (const chunk of stream) {
+    const parts = (tail + chunk).split('\n')
+    tail = parts.pop()
+    for (const line of parts) {
+      check(line.length <= 4096)
+      if (line.trim()) yield line
+    }
+    check(tail.length <= 4096)
+  }
+  if (tail.trim()) yield tail
+}
+
+const line = record => JSON.stringify(record) + '\n'
+async function output(record) {
+  if (!process.stdout.write(line(record))) await once(process.stdout, 'drain')
+}
+if (stdio) {
+  try {
+    for await (const raw of frames(process.stdin)) {
+      try {
+        const record = await room.apply(JSON.parse(raw))
+        if (record) await output(record)
+      } catch {
+        await output({ v: 1, error: 'Rejected command' })
+      }
+      await output({ v: 1, done: true })
+    }
+  } finally { room.close() }
+} else {
+  const clients = new Map()
+  let pending = Promise.resolve()
+  function serialize(fn) {
+    const next = pending.then(fn)
+    pending = next.catch(() => {})
+    return next
+  }
+  function send(socket, record) {
+    if (!socket?.writable) return
+    if (socket.writableLength > 65536) socket.destroy()
+    else socket.write(line(record))
+  }
+  async function publish(event) {
+    if (host && event) {
+      const queue = [event]
+      for (let i = 0; i < queue.length; ++i) {
+        try {
+          for (const command of await host.dispatch(queue[i])) {
+            check(queue.length < 64)
+            const result = await room.apply(command)
+            if (result?.event) queue.push(result)
+            if (result?.message) send(clients.get(result.id), result)
+          }
+        } catch (error) { console.error('Plugin error', error.message) }
+      }
+    }
+    for (const socket of clients.values()) send(socket, room.snapshot())
+  }
+  const server = createServer(async socket => {
+    socket.setNoDelay(true)
+    socket.setTimeout(10000, () => socket.destroy())
+    socket.on('error', () => socket.destroy())
+    let id
+    async function leave() {
+      if (id === undefined) return
+      const slot = id
+      clients.delete(slot)
+      id = undefined
+      await publish(await room.apply({ v: 1, command: 'disconnect', id: slot }))
+    }
+    let tokens = 120, last = performance.now()
+    try {
+      for await (const raw of frames(socket)) {
+        const now = performance.now()
+        tokens = Math.min(120, tokens + (now - last) * 0.12) - 1
+        last = now
+        if (tokens < 0) break
+        const stop = await serialize(async () => {
+          try {
+            const r = JSON.parse(raw)
+            check(r?.v === 1 && r.id === undefined && (r.game === undefined || r.game === game))
+            if (id === undefined) {
+              check(r.command === 'connect' && r.game === game)
+              const slot = [0, 1, 2, 3].find(i => !clients.has(i))
+              check(slot !== undefined)
+              const event = await room.apply({ ...r, id: slot })
+              id = slot
+              clients.set(id, socket)
+              socket.setTimeout(0)
+              send(socket, { v: 1, accepted: true, id, game })
+              await publish(event)
+            } else if (r.command === 'disconnect') {
+              await leave()
+              return true
+            } else if (r.command === 'snapshot') send(socket, room.snapshot())
+            else {
+              check(['move', 'claim', 'release'].includes(r.command))
+              await publish(await room.apply({ ...r, id }))
+            }
+          } catch {
+            send(socket, { v: 1, error: 'Rejected command' })
+            if (id === undefined) return true
+            send(socket, room.snapshot())
+          }
+        })
+        if (stop) { socket.end(); break }
+      }
+    } catch { socket.destroy() }
+    finally { await serialize(leave) }
+  })
+  server.maxConnections = 16
+  server.listen(Number(port), '127.0.0.1', () => output({ v: 1, game, port: server.address().port }))
+}
