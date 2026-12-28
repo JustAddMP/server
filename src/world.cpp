@@ -14,9 +14,11 @@ struct Movement {
     double credit = 2;
 };
 
+constexpr int capacity = 16;
+
 class Room {
-    authority::World world;
-    Movement limits[kMaxPlayers];
+    authority::BasicWorld<capacity> world;
+    Movement limits[capacity];
     double speed;
 public:
     explicit Room(double maxSpeed) : speed(maxSpeed) {}
@@ -26,7 +28,7 @@ public:
         line >> op;
         if (op == "snapshot") return true;
         int slot;
-        if (!(line >> slot) || slot < 0 || slot >= kMaxPlayers) return false;
+        if (!(line >> slot) || slot < 0 || slot >= capacity) return false;
         const auto id = static_cast<PlayerId>(slot);
         const auto* p = world.Find(id);
         if (op == "connect") {
@@ -69,7 +71,7 @@ public:
         std::cout << "{\"ok\":" << (ok ? "true" : "false") << ",\"revision\":" << world.Revision()
                   << ",\"players\":[";
         bool first = true;
-        for (PlayerId i=0; i<kMaxPlayers; ++i) {
+        for (PlayerId i=0; i<capacity; ++i) {
             const auto* p = world.Find(i);
             if (!p) continue;
             if (!first) std::cout << ',';

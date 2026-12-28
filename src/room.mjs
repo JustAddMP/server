@@ -54,7 +54,7 @@ export function createRoom(game, adapter) {
     await ready
     check(r?.v === 1 && (r.game === undefined || r.game === game))
     if (r.command === 'snapshot') return snapshot()
-    const id = int(r.id, 3)
+    const id = int(r.id, 15)
     const before = find(id)
     if (r.command === 'sendMessage') {
       check(before)
