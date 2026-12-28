@@ -1,3 +1,5 @@
+import { Console } from 'node:console'
+import { createInterface } from 'node:readline'
 import { createServer } from 'node:net'
 import { parseArgs } from 'node:util'
 import { pathToFileURL } from 'node:url'
@@ -7,9 +9,9 @@ import { accountFor } from './src/accounts.mjs'
 import { commandBudget } from './src/budget.mjs'
 import { runNative } from './src/native.mjs'
 
-const { values: { game, stdio, port, plugin, sdk, native, lan, pvp, resource, database, admin, watch } } = parseArgs({ options: {
+const { values: { game, stdio, port, plugin, sdk, native, lan, pvp, resource, database, admin, allow, watch } } = parseArgs({ options: {
   resource: { type: 'string', multiple: true }, admin: { type: 'string', multiple: true },
-  database: { type: 'string' }, watch: { type: 'boolean' },
+  allow: { type: 'string', multiple: true }, database: { type: 'string' }, watch: { type: 'boolean' },
   native: { type: 'string' }, lan: { type: 'boolean' }, pvp: { type: 'boolean' },
   game: { type: 'string' }, stdio: { type: 'boolean' }, port: { type: 'string' },
   plugin: { type: 'string' }, sdk: { type: 'string' }
@@ -17,11 +19,21 @@ const { values: { game, stdio, port, plugin, sdk, native, lan, pvp, resource, da
 check(typeof game === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(game))
 check(stdio ? port === undefined && !plugin : /^\d{1,5}$/.test(port) && Number(port) <= 65535)
 check(native === undefined ? !lan && !pvp : native.trim() && !stdio && game === 'mafia-de')
-check(resource ? !plugin && !stdio : !admin && !watch && database === undefined)
+check(resource ? plugin === undefined && !stdio : !admin && !allow && database === undefined)
+check(!watch || resource || plugin)
+check(plugin === undefined || plugin.trim())
+const grants = (allow ?? []).map(value => {
+  const [account, permission, ...rest] = value.split('=')
+  check(!rest.length && /^[A-Za-z0-9_-]{1,32}$/.test(account) && permission && permission !== 'admin')
+  return { account, permission }
+})
+// Script logs, including module initialization and reloads, must not corrupt
+// machine-readable server records on stdout.
+if (plugin || resource) globalThis.console = new Console(process.stderr, process.stderr)
 const api = (plugin || resource) && await import(sdk ? pathToFileURL(sdk) : '@justaddmp/sdk')
 const host = resource
-  ? await api.createPlatform({ game, resources: resource, database, admins: admin, watch })
-  : plugin && await api.createHost((await import(pathToFileURL(plugin))).default, game)
+  ? await api.createPlatform({ game, resources: resource, database, admins: admin, grants, watch })
+  : plugin && await api.createPluginHost({ game, plugin, watch })
 
 async function* frames(stream) {
   let tail = ''
@@ -88,7 +100,11 @@ if (native) {
     }
     for (const socket of clients.values()) send(socket, room.snapshot())
   }
+  const connections = new Set()
+  let stopping = false
   const server = createServer(async socket => {
+    if (stopping) return socket.destroy()
+    connections.add(socket)
     const allowCommand = commandBudget()
     socket.setNoDelay(true)
     socket.setTimeout(10000, () => socket.destroy())
@@ -143,8 +159,34 @@ if (native) {
         if (stop) { socket.end(); break }
       }
     } catch { socket.destroy() }
-    finally { await serialize(leave) }
+    finally {
+      try { await serialize(leave) }
+      finally {
+        connections.delete(socket)
+        if (stopping && !connections.size) await finish()
+      }
+    }
   })
+  const input = createInterface({ input: process.stdin, terminal: false })
+  async function finish() {
+    try { await host?.close?.() }
+    finally { room.close() }
+  }
+  async function stop() {
+    if (stopping) return
+    stopping = true
+    input.close()
+    process.stdin.pause()
+    server.close()
+    if (!connections.size) await finish()
+    else for (const socket of connections) socket.destroy()
+  }
+  input.on('line', line => {
+    if (line.trim() === 'stop') void stop()
+    else console.error('Expected stop')
+  })
+  process.once('SIGINT', stop)
+  process.once('SIGTERM', stop)
   server.maxConnections = 16
   server.listen(Number(port), '127.0.0.1', () => output({ v: 1, game, port: server.address().port }))
 }

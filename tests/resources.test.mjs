@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
 import { createConnection } from 'node:net'
-import { mkdtempSync, existsSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, existsSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { commandBudget } from '../src/budget.mjs'
@@ -14,8 +14,9 @@ const sdk = '../sdk/src/index.mjs'
 const game = 'mafia-de'
 const options = { timeout: 20000, skip: !existsSync(new URL(sdk, cwd)) && 'Requires sibling SDK checkout' }
 function launch(t, args, env = process.env) {
+  const mode = args.includes('--plugin') ? [] : ['--resource', '../sdk/examples/roleplay.mjs', '--admin', 'operator']
   const proc = spawn(process.execPath, ['server.mjs', '--game', game, '--port', '0',
-    '--resource', '../sdk/examples/roleplay.mjs', '--sdk', sdk, '--admin', 'operator', ...args],
+    '--sdk', sdk, ...mode, ...args],
     { cwd, env, timeout: 15000, stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true })
   const exit = once(proc, 'close')
   t.after(async () => {
@@ -59,8 +60,9 @@ test('TCP accounts stay private and command authority follows verified tokens', 
   const folder = mkdtempSync(join(tmpdir(), 'jamp-token-'))
   const path = join(folder, 'accounts')
   const token = 'a0'.repeat(32)
-  writeFileSync(path, 'operator ' + token + '\n')
-  const { read } = launch(t, ['--database', join(folder, 'game.sqlite')], { ...process.env, JUSTADDMP_ACCOUNTS: path })
+  const helperToken = 'b1'.repeat(32)
+  writeFileSync(path, 'operator ' + token + '\nhelper ' + helperToken + '\n')
+  const { read } = launch(t, ['--database', join(folder, 'game.sqlite'), '--allow', 'helper=players.inspect'], { ...process.env, JUSTADDMP_ACCOUNTS: path })
   t.after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 3 }))
   const { port } = await read()
   const config = { game, port, name: 'operator' }
@@ -97,8 +99,54 @@ test('TCP accounts stay private and command authority follows verified tokens', 
   await next()
   await next()
   assert.equal(await ask(login, '/balance'), 'Balance: 90')
-  const clients = []
-  for (let i = 2; i < 16; ++i) clients.push(await connect(config))
+  const helper = await connect({ ...config, token: helperToken })
+  assert.match(await ask(helper, '/inspect 0'), /guest/)
+  assert.equal(await ask(helper, '/role 0 medic'), 'Permission denied')
+  const clients = [helper]
+  for (let i = 3; i < 16; ++i) clients.push(await connect(config))
   assert.equal(clients.at(-1).id, 15)
   await Promise.all([login, ...clients].map(c => c.disconnect()))
+})
+
+test('watched plugin replaces code without reconnecting and releases resources on stop', options, async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'jamp-live-'))
+  t.after(() => rmSync(folder, { recursive: true, force: true, maxRetries: 3 }))
+  const file = join(folder, 'entry.mjs')
+  const log = join(folder, 'history')
+  const write = version => writeFileSync(file, `
+    import { appendFileSync } from 'node:fs'
+    console.log('loaded ${version}')
+    export default server => {
+      const mark = value => appendFileSync(${JSON.stringify(log)}, value + '\\n')
+      server.onDispose(() => mark('closed ${version}'))
+      server.on('playerConnect', () => mark('joined ${version}'))
+      server.on('playerDisconnect', () => mark('left ${version}'))
+      server.on('playerCommand', p => p.sendMessage('${version} ' + server.players.length))
+    }`)
+  write('first')
+  const { proc, read, exit } = launch(t, ['--watch', '--plugin', file])
+  const { port } = await read()
+  const guest = createConnection({ host: '127.0.0.1', port })
+  t.after(() => guest.destroy())
+  const lines = createInterface({ input: guest })[Symbol.asyncIterator]()
+  const next = async () => JSON.parse((await lines.next()).value)
+  guest.write(JSON.stringify({ v: 1, game, command: 'connect', name: 'Driver' }) + '\n')
+  assert.equal((await next()).accepted, true)
+  assert.equal((await next()).snapshot, true)
+  async function query() {
+    guest.write(JSON.stringify({ v: 1, command: 'command', text: '/version' }) + '\n')
+    const row = await next()
+    assert.equal((await next()).snapshot, true)
+    return row.message
+  }
+  assert.equal(await query(), 'first 1')
+  write('replacement')
+  for (let i = 0; i < 25 && !readFileSync(log, 'utf8').includes('closed first'); i++) {
+    await new Promise(resolve => setTimeout(resolve, 150))
+  }
+  assert.equal(await query(), 'replacement 1')
+  proc.stdin.end('stop\n')
+  assert.deepEqual(await exit, [0, null])
+  assert.deepEqual(readFileSync(log, 'utf8').trim().split('\n'),
+    ['joined first', 'closed first', 'left replacement', 'closed replacement'])
 })

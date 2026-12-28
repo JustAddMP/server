@@ -27,6 +27,11 @@ test('reject invalid or disconnected targets and unsafe command arguments', () =
 test('native mode requires the matching game and a UDP port', () => {
   for (const argv of [
     [...args, '--stdio'],
+    [...args, '--port', '0', '--watch'],
+    [...args, '--port', '0', '--plugin', 'fixtures/plugin.mjs', '--allow', 'user=players.inspect'],
+    [...args, '--port', '0', '--resource', 'entry.mjs', '--allow', 'owner=admin'],
+    [...args, '--port', '0', '--resource', 'entry.mjs', '--allow', 'missing-permission'],
+    [...args, '--port', '0', '--resource', 'entry.mjs', '--allow', '=players.heal'],
     [...args.slice(0, -1), 'demo', '--port', '0'],
     ['server.mjs', '--game', 'demo', '--lan', '--port', '0']
   ]) {

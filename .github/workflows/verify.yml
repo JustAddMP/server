@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: JustAddMP/sdk
-          ref: 0f72cebdb67e5ce02599018cf8b7b2afdb3db32a
+          ref: 1025894c21c146d3db537312c19357dd23746d20
           path: sdk
       - uses: actions/setup-node@v4
         with:

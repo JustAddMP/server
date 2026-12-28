@@ -44,11 +44,30 @@ SDK client's `connect` options. A display name alone cannot grant access.
 Unverified guests get temporary profiles that disappear on disconnect.
 Without `--database`, all data is in memory and disappears at shutdown.
 
-Repeat `--admin` for additional operators and `--resource` for additional entry
-points. Use `--plugin` separately for a plain event plugin. The optional
-`--watch` flag reloads resource entry points between events. If setup fails,
-the running handlers stay active. Keep stdout available for server records
-and write script diagnostics to stderr.
+Repeat `--admin` for additional verified operators and `--resource` to combine
+scripts. For narrower access, use `--allow ACCOUNT=PERMISSION` once per grant.
+For example, this configuration allows a verified helper to check player
+health, role and balance with `/inspect ID` and heal with `/heal ID`.
+
+```powershell
+node server.mjs --game mafia-de --port 0 --resource ../sdk/examples/roleplay.mjs --resource ../sdk/examples/freeroam.mjs --sdk ../sdk/src/index.mjs --allow helper=players.inspect --allow helper=players.heal --watch
+```
+
+These grants follow the account across connections. A guest using the same
+display name receives no grant. The reserved `admin` permission requires
+`--admin`. Only operators can use `/role`, `/grant` and `/revoke ID ITEM COUNT`.
+Use `/whoami` to check your slot and account mode. A freeroam moderator with
+`world.notice` can use `/notice TEXT` or `/notice --clear`. Roleplay players
+can trade with `/give ID bandage COUNT` within the same account mode.
+
+For plain event handlers, use `--plugin path/to/plugin.mjs` separately.
+Both plugin and resource modes support `--watch` on the native and TCP hosts.
+Edit a JavaScript entry point or recompile a TypeScript entry point to update
+handlers between events. Failed setup keeps the previous handlers active.
+Imports below the entry point remain in Node's module cache. Scripts run as
+trusted code. Register cleanup with `server.onDispose(fn)` and type `stop`
+on stdin for a clean shutdown. The wrapper routes console logs to stderr.
+Reserve stdout for server records.
 
 Try `/help`, `/balance`, `/buy bandage` and `/inventory`. An operator can assign
 a medic with `/role 1 medic` or grant a weapon with `/grant 1 p_mast_a_v1`.
