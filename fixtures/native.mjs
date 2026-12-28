@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createInterface } from 'node:readline'
 
-assert.deepEqual(process.argv.slice(2), ['--port', '0', '--lan'])
+assert.deepEqual(process.argv.slice(2), ['--port', '0', '--lan', '--pvp'])
 const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]()
 const send = fields => console.log(JSON.stringify({ v: 1, game: 'mafia-de', ...fields }))
 const expect = async command => assert.equal((await lines.next()).value, command)
@@ -11,7 +11,7 @@ for (const joinSeq of [20, 23]) {
   send({ event: 'playerConnect', player })
   await expect('message 1 ' + joinSeq + ' 486920f09f8e89')
   await expect('health 1 ' + joinSeq + ' 75')
-  await expect('outfit 1 ' + joinSeq + ' coat_2')
+  await expect('outfit 1 ' + joinSeq + ' tommy_suit')
   // Multiple pipe buffers in both directions, with an active command reader.
   for (let i = 1; i <= 1024; ++i) {
     send({ event: 'playerUpdate', player: { ...player, seq: i } })

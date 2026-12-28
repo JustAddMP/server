@@ -40,9 +40,10 @@ export function encode(command, sessions) {
   }
 }
 
-export async function runNative({ native, game, port, lan, host, frames, output }) {
+export async function runNative({ native, game, port, lan, pvp, host, frames, output }) {
   const args = ['--port', String(port)]
   if (lan) args.push('--lan')
+  if (pvp) args.push('--pvp')
   const path = resolve(native)
   const script = path.endsWith('.mjs')
   const child = spawn(script ? process.execPath : path, script ? [path, ...args] : args,

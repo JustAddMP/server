@@ -36,7 +36,8 @@ node server.mjs --native .\MafiaServer.exe --game mafia-de --port 0 --plugin ../
 
 Omit both `--plugin` and `--sdk` to run without scripts. The host initializes
 the plugin before launching the server. Port 0 requests an available UDP port.
-Loopback is the default. Use `--lan` only on a trusted local network. Connect
+Loopback is the default. Use `--lan` only on a trusted local network.
+Player-versus-player damage is off by default. Add `--pvp` to enable it. Connect
 with a matching native client. The SDK's TCP client targets local rooms only.
 Type `stop` and press Enter to shut down. The wrapper also handles Ctrl+C.
 
@@ -56,11 +57,12 @@ shows how SDK calls translate for guest 1 with generation 20.
 | `player.sendMessage('Hi')` | `message 1 20 4869` |
 | `player.setHealth(75)` | `health 1 20 75` |
 | `player.respawn()` | `respawn 1 20` |
-| `player.extension('setOutfit', 'coat_2')` | `outfit 1 20 coat_2` |
+| `player.extension('setOutfit', 'tommy_suit')` | `outfit 1 20 tommy_suit` |
 
 Messages use hexadecimal UTF-8 encoding with a 256-byte plaintext limit.
 Health is an integer from 0 to 100. Outfit names use 1 to 64 ASCII letters,
-digits, underscores or hyphens. The Mafia DE module handles clothing.
+digits, underscores or hyphens. The Mafia DE module checks the alias against
+its character catalogue and handles clothing.
 With a sibling SDK checkout, `node --test` exercises the bridge using a mock
 child process, including slot reuse, bursts of player updates and shutdown.
 

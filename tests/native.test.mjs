@@ -40,7 +40,7 @@ test('native SDK commands follow each guest generation and stop cleanly', {
   skip: !existsSync(new URL(sdk, cwd)) && 'requires sibling SDK checkout',
   timeout: 15000
 }, async t => {
-  const proc = spawn(process.execPath, [...args, '--port', '0', '--lan',
+  const proc = spawn(process.execPath, [...args, '--port', '0', '--lan', '--pvp',
     '--sdk', sdk, '--plugin', 'fixtures/plugin.mjs'], {
     cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'], timeout: 10000
   })
