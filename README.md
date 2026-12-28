@@ -23,6 +23,47 @@ node server.mjs --game mafia-de --port 0 --plugin ../sdk/examples/welcome.mjs --
 Plugins run as trusted code with the server process's permissions. Keep the
 service local. It has no public network authentication or encryption.
 
+## Run the native Mafia DE server
+
+Use a matching `MafiaServer.exe` from the Mafia DE project. This mode starts
+the UDP server directly and skips the local room worker. The executable
+inherits the current working directory. Slot 0 is reserved for the authority,
+leaving guest slots 1 through 3.
+
+```powershell
+node server.mjs --native .\MafiaServer.exe --game mafia-de --port 0 --plugin ../sdk/examples/welcome.mjs --sdk ../sdk/src/index.mjs
+```
+
+Omit both `--plugin` and `--sdk` to run without scripts. The host initializes
+the plugin before launching the server. Port 0 requests an available UDP port.
+Loopback is the default. Use `--lan` only on a trusted local network. Connect
+with a matching native client. The SDK's TCP client targets local rooms only.
+Type `stop` and press Enter to shut down. The wrapper also handles Ctrl+C.
+
+The first stdout line reports the assigned port, for example
+`{"v":1,"game":"mafia-de","port":3456}`. Subsequent JSON lines carry SDK events.
+Keep reading stdout when piping it to another process. The bridge waits for
+output capacity and completes each handler before dispatching the next event.
+Keep handlers short and direct script diagnostics to stderr.
+
+Each event includes `player.joinSeq`, the generation of that slot. The bridge
+attaches the current generation to every command on the private child pipe so
+the authority can reject stale commands after a reconnect. The following table
+shows how SDK calls translate for guest 1 with generation 20.
+
+| SDK call | Native input line |
+| --- | --- |
+| `player.sendMessage('Hi')` | `message 1 20 4869` |
+| `player.setHealth(75)` | `health 1 20 75` |
+| `player.respawn()` | `respawn 1 20` |
+| `player.extension('setOutfit', 'coat_2')` | `outfit 1 20 coat_2` |
+
+Messages use hexadecimal UTF-8 encoding with a 256-byte plaintext limit.
+Health is an integer from 0 to 100. Outfit names use 1 to 64 ASCII letters,
+digits, underscores or hyphens. The Mafia DE module handles clothing.
+With a sibling SDK checkout, `node --test` exercises the bridge using a mock
+child process, including slot reuse, bursts of player updates and shutdown.
+
 ## Wire examples
 
 TCP uses UTF-8 JSON, one record per line. After the first line, wait for
