@@ -1,0 +1,105 @@
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { resolve } from 'node:path'
+import { createInterface } from 'node:readline'
+import { check, int, text } from './room.mjs'
+import { extend } from '../games/mafia-de.mjs'
+
+function track(event, sessions) {
+  const p = event.player
+  const id = int(p.id, 3, 1)
+  const generation = int(p.joinSeq, 0xffffffff, 1)
+  if (event.event === 'playerConnect' || p.name !== undefined) text(p.name, 64)
+  if (event.event === 'playerConnect' || p.health !== undefined) int(p.health, 100)
+  if (event.event === 'playerConnect') {
+    check(!sessions.has(id))
+    sessions.set(id, generation)
+  } else {
+    check(['playerDeath', 'playerDisconnect', 'playerUpdate'].includes(event.event))
+    check(sessions.get(id) === generation)
+    if (event.event === 'playerDisconnect') sessions.delete(id)
+  }
+}
+
+// Dispatch is serial. A slow script retains the generation that was current
+// when the event arrived, even if the native slot has since been reassigned.
+export function encode(command, sessions) {
+  const id = int(command.id, 3, 1)
+  const generation = int(sessions.get(id), 0xffffffff, 1)
+  check(command.v === 1 && (command.game === undefined || command.game === 'mafia-de'))
+  const target = id + ' ' + generation
+  switch (command.command) {
+    case 'sendMessage':
+      return 'message ' + target + ' ' + Buffer.from(text(command.message, 256)).toString('hex')
+    case 'setHealth': return 'health ' + target + ' ' + int(command.health, 100)
+    case 'respawn': return 'respawn ' + target
+    case 'extension':
+      check(command.game === 'mafia-de')
+      return 'outfit ' + target + ' ' + extend(command, {}).outfit
+    default: throw new Error('Unsupported native command')
+  }
+}
+
+export async function runNative({ native, game, port, lan, host, frames, output }) {
+  const args = ['--port', String(port)]
+  if (lan) args.push('--lan')
+  const path = resolve(native)
+  const script = path.endsWith('.mjs')
+  const child = spawn(script ? process.execPath : path, script ? [path, ...args] : args,
+    { windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] })
+  await once(child, 'spawn')
+  const exit = once(child, 'close')
+  const sessions = new Map()
+  let ready = false
+  let deadline
+  const stop = () => {
+    if (deadline) return
+    deadline = setTimeout(() => child.kill(), 3000)
+    child.stdin.end('stop\n')
+  }
+  child.stdin.on('error', stop)
+  const consoleInput = createInterface({ input: process.stdin, terminal: false })
+  consoleInput.on('line', input => {
+    if (input.trim() === 'stop') stop()
+    else console.error('Expected stop')
+  })
+  process.on('SIGINT', stop)
+  process.on('SIGTERM', stop)
+  try {
+    for await (const line of frames(child.stdout)) {
+      const record = JSON.parse(line)
+      check(record.v === 1 && record.game === game)
+      if (!ready) {
+        int(record.port, 65535, 1)
+        check(port === 0 || record.port === port)
+        ready = true
+        await output(record)
+        continue
+      }
+      track(record, sessions)
+      await output(record)
+      if (!host || deadline) continue
+      let batch
+      try {
+        const commands = await host.dispatch(record)
+        check(Array.isArray(commands) && commands.length <= 64)
+        batch = commands.map(command => encode(command, sessions))
+      } catch (error) {
+        console.error('Plugin error', error.message)
+        continue
+      }
+      if (!deadline && batch.length && !child.stdin.write(batch.join('\n') + '\n')) {
+        await once(child.stdin, 'drain')
+      }
+    }
+    const [code] = await exit
+    check(ready && code === 0)
+  } finally {
+    consoleInput.close()
+    process.stdin.pause()
+    process.off('SIGINT', stop)
+    process.off('SIGTERM', stop)
+    if (child.exitCode === null && child.signalCode === null) child.kill()
+    clearTimeout(deadline)
+  }
+}

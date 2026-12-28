@@ -5,11 +5,11 @@ import { createInterface } from 'node:readline'
 export function check(ok) {
   if (!ok) throw new Error('Invalid or rejected command')
 }
-function int(n, max, min = 0) {
+export function int(n, max, min = 0) {
   check(Number.isSafeInteger(n) && n >= min && n <= max)
   return n
 }
-function text(s, max) {
+export function text(s, max) {
   check(typeof s === 'string' && s.trim() && s.isWellFormed() &&
     !/[\u0000-\u001f\u007f]/u.test(s) && Buffer.byteLength(s) <= max)
   return s

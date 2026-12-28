@@ -3,18 +3,18 @@ import { parseArgs } from 'node:util'
 import { pathToFileURL } from 'node:url'
 import { once } from 'node:events'
 import { createRoom, check } from './src/room.mjs'
+import { runNative } from './src/native.mjs'
 
-const { values: { game, stdio, port, plugin, sdk } } = parseArgs({ options: {
+const { values: { game, stdio, port, plugin, sdk, native, lan } } = parseArgs({ options: {
+  native: { type: 'string' }, lan: { type: 'boolean' },
   game: { type: 'string' }, stdio: { type: 'boolean' }, port: { type: 'string' },
   plugin: { type: 'string' }, sdk: { type: 'string' }
 } })
 check(typeof game === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(game))
 check(stdio ? port === undefined && !plugin : /^\d{1,5}$/.test(port) && Number(port) <= 65535)
+check(native === undefined ? !lan : native.trim() && !stdio && game === 'mafia-de')
 const host = plugin && await (await import(sdk ? pathToFileURL(sdk) : '@justaddmp/sdk'))
   .createHost((await import(pathToFileURL(plugin))).default, game)
-const room = createRoom(game, game === 'mafia-de' ? (await import('./games/mafia-de.mjs')).extend : null)
-
-await room.ready
 
 async function* frames(stream) {
   let tail = ''
@@ -35,7 +35,11 @@ const line = record => JSON.stringify(record) + '\n'
 async function output(record) {
   if (!process.stdout.write(line(record))) await once(process.stdout, 'drain')
 }
-if (stdio) {
+const room = native ? null : createRoom(game, game === 'mafia-de' ? (await import('./games/mafia-de.mjs')).extend : null)
+await room?.ready
+if (native) {
+  await runNative({ native, game, port: Number(port), lan, host, frames, output })
+} else if (stdio) {
   try {
     for await (const raw of frames(process.stdin)) {
       try {
