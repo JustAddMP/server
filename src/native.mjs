@@ -4,10 +4,11 @@ import { resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { check, int, text } from './room.mjs'
 import { extend } from '../games/mafia-de.mjs'
+import { accountFor } from './accounts.mjs'
 
 function track(event, sessions) {
   const p = event.player
-  const id = int(p.id, 3, 1)
+  const id = int(p.id, 7, 1)
   const generation = int(p.joinSeq, 0xffffffff, 1)
   if (event.event === 'playerConnect' || p.name !== undefined) text(p.name, 64)
   if (event.event === 'playerConnect' || p.health !== undefined) int(p.health, 100)
@@ -15,7 +16,8 @@ function track(event, sessions) {
     check(!sessions.has(id))
     sessions.set(id, generation)
   } else {
-    check(['playerDeath', 'playerDisconnect', 'playerUpdate'].includes(event.event))
+    check(['playerDeath', 'playerDisconnect', 'playerUpdate', 'playerCommand'].includes(event.event))
+    if (event.event === 'playerCommand') text(event.text, 256)
     check(sessions.get(id) === generation)
     if (event.event === 'playerDisconnect') sessions.delete(id)
   }
@@ -24,7 +26,7 @@ function track(event, sessions) {
 // Dispatch is serial. A slow script retains the generation that was current
 // when the event arrived, even if the native slot has since been reassigned.
 export function encode(command, sessions) {
-  const id = int(command.id, 3, 1)
+  const id = int(command.id, 7, 1)
   const generation = int(sessions.get(id), 0xffffffff, 1)
   check(command.v === 1 && (command.game === undefined || command.game === 'mafia-de'))
   const target = id + ' ' + generation
@@ -35,6 +37,7 @@ export function encode(command, sessions) {
     case 'respawn': return 'respawn ' + target
     case 'extension':
       check(command.game === 'mafia-de')
+      if (command.action === 'equipWeapon') return 'weapon ' + target + ' ' + extend(command, {}).weapon
       return 'outfit ' + target + ' ' + extend(command, {}).outfit
     default: throw new Error('Unsupported native command')
   }
@@ -68,7 +71,9 @@ export async function runNative({ native, game, port, lan, pvp, host, frames, ou
   process.on('SIGTERM', stop)
   try {
     for await (const line of frames(child.stdout)) {
-      const record = JSON.parse(line)
+      const raw = JSON.parse(line)
+      const account = accountFor(raw)
+      const { account: hiddenAccount, token: hiddenToken, ...record } = raw
       check(record.v === 1 && record.game === game)
       if (!ready) {
         int(record.port, 65535, 1)
@@ -82,7 +87,7 @@ export async function runNative({ native, game, port, lan, pvp, host, frames, ou
       if (!host || deadline) continue
       let batch
       try {
-        const commands = await host.dispatch(record)
+        const commands = await host.dispatch(record, account)
         check(Array.isArray(commands) && commands.length <= 64)
         batch = commands.map(command => encode(command, sessions))
       } catch (error) {

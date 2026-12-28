@@ -2,10 +2,13 @@ import { createServer } from 'node:net'
 import { parseArgs } from 'node:util'
 import { pathToFileURL } from 'node:url'
 import { once } from 'node:events'
-import { createRoom, check } from './src/room.mjs'
+import { createRoom, check, text } from './src/room.mjs'
+import { accountFor } from './src/accounts.mjs'
 import { runNative } from './src/native.mjs'
 
-const { values: { game, stdio, port, plugin, sdk, native, lan, pvp } } = parseArgs({ options: {
+const { values: { game, stdio, port, plugin, sdk, native, lan, pvp, resource, database, admin, watch } } = parseArgs({ options: {
+  resource: { type: 'string', multiple: true }, admin: { type: 'string', multiple: true },
+  database: { type: 'string' }, watch: { type: 'boolean' },
   native: { type: 'string' }, lan: { type: 'boolean' }, pvp: { type: 'boolean' },
   game: { type: 'string' }, stdio: { type: 'boolean' }, port: { type: 'string' },
   plugin: { type: 'string' }, sdk: { type: 'string' }
@@ -13,8 +16,11 @@ const { values: { game, stdio, port, plugin, sdk, native, lan, pvp } } = parseAr
 check(typeof game === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(game))
 check(stdio ? port === undefined && !plugin : /^\d{1,5}$/.test(port) && Number(port) <= 65535)
 check(native === undefined ? !lan && !pvp : native.trim() && !stdio && game === 'mafia-de')
-const host = plugin && await (await import(sdk ? pathToFileURL(sdk) : '@justaddmp/sdk'))
-  .createHost((await import(pathToFileURL(plugin))).default, game)
+check(resource ? !plugin && !stdio : !admin && !watch && database === undefined)
+const api = (plugin || resource) && await import(sdk ? pathToFileURL(sdk) : '@justaddmp/sdk')
+const host = resource
+  ? await api.createPlatform({ game, resources: resource, database, admins: admin, watch })
+  : plugin && await api.createHost((await import(pathToFileURL(plugin))).default, game)
 
 async function* frames(stream) {
   let tail = ''
@@ -38,7 +44,8 @@ async function output(record) {
 const room = native ? null : createRoom(game, game === 'mafia-de' ? (await import('./games/mafia-de.mjs')).extend : null)
 await room?.ready
 if (native) {
-  await runNative({ native, game, port: Number(port), lan, pvp, host, frames, output })
+  try { await runNative({ native, game, port: Number(port), lan, pvp, host, frames, output }) }
+  finally { await host?.close?.() }
 } else if (stdio) {
   try {
     for await (const raw of frames(process.stdin)) {
@@ -64,12 +71,12 @@ if (native) {
     if (socket.writableLength > 65536) socket.destroy()
     else socket.write(line(record))
   }
-  async function publish(event) {
+  async function publish(event, account) {
     if (host && event) {
       const queue = [event]
       for (let i = 0; i < queue.length; ++i) {
         try {
-          for (const command of await host.dispatch(queue[i])) {
+          for (const command of await host.dispatch(queue[i], i === 0 ? account : undefined)) {
             check(queue.length < 64)
             const result = await room.apply(command)
             if (result?.event) queue.push(result)
@@ -105,19 +112,23 @@ if (native) {
             check(r?.v === 1 && r.id === undefined && (r.game === undefined || r.game === game))
             if (id === undefined) {
               check(r.command === 'connect' && r.game === game)
-              const slot = [0, 1, 2, 3].find(i => !clients.has(i))
+              const slot = Array.from({ length: 16 }, (_, i) => i).find(i => !clients.has(i))
               check(slot !== undefined)
-              const event = await room.apply({ ...r, id: slot })
+              const account = accountFor({ game }, r.token)
+              const event = await room.apply({ v: 1, command: 'connect', name: r.name, id: slot })
               id = slot
               clients.set(id, socket)
               socket.setTimeout(0)
               send(socket, { v: 1, accepted: true, id, game })
-              await publish(event)
+              await publish(event, account)
             } else if (r.command === 'disconnect') {
               await leave()
               return true
             } else if (r.command === 'snapshot') send(socket, room.snapshot())
-            else {
+            else if (r.command === 'command') {
+              check(host)
+              await publish({ v: 1, game, event: 'playerCommand', player: { id }, text: text(r.text, 256) })
+            } else {
               check(['move', 'claim', 'release'].includes(r.command))
               await publish(await room.apply({ ...r, id }))
             }
