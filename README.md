@@ -12,7 +12,7 @@ The standalone adapter protocol is separate from the embedded co-op game protoco
 
 Use Node.js 22 or newer. Run `node --test` from the server checkout. Start one
 process per game with `node server.mjs --game demo --port 0`. Read the assigned
-port from the first JSON line. The service binds to 127.0.0.1 and supports four
+port from the first JSON line. The service binds to 127.0.0.1 and supports 16
 players. Use the [SDK](https://github.com/JustAddMP/sdk) client with the same
 game ID and port. With a sibling SDK checkout, try the welcome script.
 
@@ -21,14 +21,48 @@ node server.mjs --game mafia-de --port 0 --plugin ../sdk/examples/welcome.mjs --
 ```
 
 Plugins run as trusted code with the server process's permissions. Keep the
-service local. It has no public network authentication or encryption.
+TCP service local. The optional account token travels in plaintext over loopback.
+
+## Host a persistent gamemode
+
+Use Node.js 22.13 or later and check out the [SDK](https://github.com/JustAddMP/sdk)
+alongside this repository. The following PowerShell session creates an account
+named `operator` and starts the roleplay resource. Run the account creation
+command only once. It prints a private token. Keep the registry and the token
+outside the checkout and limit access to the server operator.
+
+```powershell
+$env:JUSTADDMP_ACCOUNTS = Join-Path $HOME justaddmp.accounts
+node src/accounts.mjs $env:JUSTADDMP_ACCOUNTS operator
+node server.mjs --game mafia-de --port 0 --resource ../sdk/examples/roleplay.mjs --sdk ../sdk/src/index.mjs --database "$HOME/justaddmp.sqlite" --admin operator --watch
+```
+
+Add `--native .\MafiaServer.exe` to start a matching native UDP server instead.
+The native server reads the same registry. Connect with the registered account
+name and use its token as the session password. For TCP, set `token` on the
+SDK client's `connect` options. A display name alone cannot grant access.
+Unverified guests get temporary profiles that disappear on disconnect.
+Without `--database`, all data is in memory and disappears at shutdown.
+
+Repeat `--admin` for additional operators and `--resource` for additional entry
+points. Use `--plugin` separately for a plain event plugin. The optional
+`--watch` flag reloads resource entry points between events. If setup fails,
+the running handlers stay active. Keep stdout available for server records
+and write script diagnostics to stderr.
+
+Try `/help`, `/balance`, `/buy bandage` and `/inventory`. An operator can assign
+a medic with `/role 1 medic` or grant a weapon with `/grant 1 p_mast_a_v1`.
+Player 1 can then use `/equip p_mast_a_v1`. Roleplay checks inventory before
+requesting a weapon. The game adapter decides how to apply the request.
+The script bridge allows eight commands in a burst and refills four per
+second per connection. The native server may apply stricter limits.
 
 ## Run the native Mafia DE server
 
 Use a matching `MafiaServer.exe` from the [Mafia DE project](https://github.com/JustAddMP/MafiaDE/tree/main/standalone). This mode starts
 the UDP server directly and skips the local room worker. The executable
 inherits the current working directory. Slot 0 is reserved for the authority,
-leaving guest slots 1 through 3.
+leaving guest slots 1 through 7 with the matching eight-slot build.
 
 ```powershell
 node server.mjs --native .\MafiaServer.exe --game mafia-de --port 0 --plugin ../sdk/examples/welcome.mjs --sdk ../sdk/src/index.mjs
@@ -58,6 +92,7 @@ shows how SDK calls translate for guest 1 with generation 20.
 | `player.setHealth(75)` | `health 1 20 75` |
 | `player.respawn()` | `respawn 1 20` |
 | `player.extension('setOutfit', 'tommy_suit')` | `outfit 1 20 tommy_suit` |
+| `player.extension('equipWeapon', 'p_mast_a_v1')` | `weapon 1 20 p_mast_a_v1` |
 
 Messages use hexadecimal UTF-8 encoding with a 256-byte plaintext limit.
 Health is an integer from 0 to 100. Outfit names use 1 to 64 ASCII letters,
@@ -77,6 +112,7 @@ TCP uses UTF-8 JSON, one record per line. After the first line, wait for
 {"v":1,"command":"claim","entity":42,"seat":0}
 {"v":1,"command":"release"}
 {"v":1,"command":"snapshot"}
+{"v":1,"command":"command","text":"/balance"}
 {"v":1,"command":"disconnect"}
 ```
 

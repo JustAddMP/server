@@ -7,6 +7,7 @@ import { createConnection } from 'node:net'
 import { mkdtempSync, existsSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { commandBudget } from '../src/budget.mjs'
 
 const cwd = new URL('../', import.meta.url)
 const sdk = '../sdk/src/index.mjs'
@@ -26,13 +27,28 @@ function launch(t, args, env = process.env) {
   return { proc, exit, read }
 }
 
+test('command bursts are bounded independently per guest', () => {
+  let time = 0
+  const a = commandBudget(() => time)
+  const b = commandBudget(() => time)
+  assert.equal(Array.from({ length: 2000 }, a).filter(Boolean).length, 8)
+  assert.equal(b(), true)
+  time = 249
+  assert.equal(a(), false)
+  time = 250
+  assert.equal(a(), true)
+  assert.equal(a(), false)
+})
+
 test('native account authorizes scripted commands without reaching stdout', options, async t => {
   const { proc, exit, read } = launch(t, ['--native', 'fixtures/resource-native.mjs'])
   assert.equal((await read()).port, 5432)
-  for (const event of ['playerConnect', 'playerCommand', 'playerCommand', 'playerDisconnect']) {
-    const row = await read()
-    assert.equal(row.event, event)
-    assert.equal(row.account, undefined)
+  for (const count of [3, 3, 1]) {
+    for (const event of ['playerConnect', ...Array(count).fill('playerCommand'), 'playerDisconnect']) {
+      const row = await read()
+      assert.equal(row.event, event)
+      assert.equal(row.account, undefined)
+    }
   }
   proc.stdin.end('stop\n')
   assert.deepEqual(await exit, [0, null])

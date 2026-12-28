@@ -5,6 +5,7 @@ import { createInterface } from 'node:readline'
 import { check, int, text } from './room.mjs'
 import { extend } from '../games/mafia-de.mjs'
 import { accountFor } from './accounts.mjs'
+import { commandBudget } from './budget.mjs'
 
 function track(event, sessions) {
   const p = event.player
@@ -54,6 +55,7 @@ export async function runNative({ native, game, port, lan, pvp, host, frames, ou
   await once(child, 'spawn')
   const exit = once(child, 'close')
   const sessions = new Map()
+  const budgets = new Map()
   let ready = false
   let deadline
   const stop = () => {
@@ -83,6 +85,10 @@ export async function runNative({ native, game, port, lan, pvp, host, frames, ou
         continue
       }
       track(record, sessions)
+      const id = record.player.id
+      if (record.event === 'playerConnect') budgets.set(id, commandBudget())
+      if (record.event === 'playerDisconnect') budgets.delete(id)
+      if (record.event === 'playerCommand' && !budgets.get(id)()) continue
       await output(record)
       if (!host || deadline) continue
       let batch

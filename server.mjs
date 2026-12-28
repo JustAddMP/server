@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url'
 import { once } from 'node:events'
 import { createRoom, check, text } from './src/room.mjs'
 import { accountFor } from './src/accounts.mjs'
+import { commandBudget } from './src/budget.mjs'
 import { runNative } from './src/native.mjs'
 
 const { values: { game, stdio, port, plugin, sdk, native, lan, pvp, resource, database, admin, watch } } = parseArgs({ options: {
@@ -88,6 +89,7 @@ if (native) {
     for (const socket of clients.values()) send(socket, room.snapshot())
   }
   const server = createServer(async socket => {
+    const allowCommand = commandBudget()
     socket.setNoDelay(true)
     socket.setTimeout(10000, () => socket.destroy())
     socket.on('error', () => socket.destroy())
@@ -126,7 +128,7 @@ if (native) {
               return true
             } else if (r.command === 'snapshot') send(socket, room.snapshot())
             else if (r.command === 'command') {
-              check(host)
+              check(host && allowCommand())
               await publish({ v: 1, game, event: 'playerCommand', player: { id }, text: text(r.text, 256) })
             } else {
               check(['move', 'claim', 'release'].includes(r.command))
