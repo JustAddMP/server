@@ -2,7 +2,7 @@
 
 Experimental standalone authority service for game adapters. Each process owns one
 game world. The C++ worker shares the player, health, movement and exclusive seat
-rules in [Core](https://github.com/JustAddMP/core/tree/feat/multiplayer-first).
+rules in [Core](https://github.com/JustAddMP/core).
 
 Build the worker on Windows with Visual Studio C++ Build Tools using
 `git submodule update --init` followed by `build.cmd`. No game files are required.
@@ -25,7 +25,7 @@ service local. It has no public network authentication or encryption.
 
 ## Run the native Mafia DE server
 
-Use a matching `MafiaServer.exe` from the Mafia DE project. This mode starts
+Use a matching `MafiaServer.exe` from the [Mafia DE project](https://github.com/JustAddMP/MafiaDE/tree/main/standalone). This mode starts
 the UDP server directly and skips the local room worker. The executable
 inherits the current working directory. Slot 0 is reserved for the authority,
 leaving guest slots 1 through 3.
